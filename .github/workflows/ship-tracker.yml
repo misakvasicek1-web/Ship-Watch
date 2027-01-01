@@ -1,0 +1,84 @@
+name: Ship Tracker
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_discord:
+        description: Send a Discord connection test
+        type: boolean
+        default: true
+  # Enable after testing and checking GitHub Actions usage:
+  # schedule:
+  #   - cron: '2-59/5 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ship-tracker-state
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test Discord connection
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_discord }}
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          from ship_tracker import validated_webhook
+          webhook = validated_webhook()
+          if not webhook:
+              raise SystemExit('Missing DISCORD_WEBHOOK_URL repository secret')
+          request = urllib.request.Request(
+              webhook + '?wait=true',
+              data=json.dumps({
+                  'content': 'Ship Tracker: Discord connection successful.',
+                  'allowed_mentions': {'parse': []}
+              }).encode(),
+              headers={'Content-Type': 'application/json', 'User-Agent': 'CaeldunShipTracker/1.0'},
+              method='POST'
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  print('Discord test successful:', response.status)
+          except Exception as error:
+              raise SystemExit(f'Discord test failed: {type(error).__name__}') from None
+          PY
+
+      - name: Run ship tracker
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo 'Missing DISCORD_WEBHOOK_URL repository secret'
+            exit 1
+          fi
+          python ship_tracker.py --once
+
+      - name: Save tracking history
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f ship_tracker.sqlite3
+          if git diff --cached --quiet; then
+            echo 'No database changes to save.'
+          else
+            git commit -m 'Update ship tracking state'
+            git pull --rebase origin "$DEFAULT_BRANCH"
+            git push origin "HEAD:$DEFAULT_BRANCH"
+          fi
