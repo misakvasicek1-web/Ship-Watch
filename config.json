@@ -1,4 +1,7 @@
 {
-  "guilds": [],
+  "guilds": [
+    "Northern_Realm",
+    "Nidaros"
+  ],
   "ports": []
 }
